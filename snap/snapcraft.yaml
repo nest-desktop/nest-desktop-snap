@@ -2,11 +2,12 @@
 # https://www.electronjs.org/docs/latest/tutorial/snapcraft
 # https://snapcraft.io/docs/the-snap-format
 # https://forum.snapcraft.io/t/the-snap-format/698
+# https://github.com/snapcrafters/signal-desktop/blob/candidate/snap/snapcraft.yaml
 
 name: nest-desktop
 title: NEST Desktop
 license: MIT
-version: 4.2.0
+version: 4.3.0
 base: core24
 summary: Simulate spiking neuronal networks
 description: |
@@ -50,12 +51,44 @@ parts:
     source: snap/local
     source-type: local
 
-  nest-desktop-electron:
-    plugin: dump
-    source: https://github.com/nest-desktop/nest-desktop-electron/releases/download/v${SNAPCRAFT_PROJECT_VERSION}/nest-desktop-${SNAPCRAFT_PROJECT_VERSION}.tar.gz
+  node-runtime:
+    plugin: nil
+    build-packages:
+      - curl
     override-build: |
-      cp -rv . ${CRAFT_PART_INSTALL}/nest-desktop
-      # sed -i 's|Icon=nest-desktop|Icon=/usr/share/icons/hicolor/256x256/apps/nest-desktop.png|' ${CRAFT_PART_INSTALL}/usr/share/applications/nest-desktop.desktop
+      # Install pnpm in a dedicated part so workspace hooks are not
+      # loaded while bootstrapping pnpm itself.
+      export PNPM_HOME="${CRAFT_PART_INSTALL}/pnpm"
+      export PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH"
+      curl -fsSL https://get.pnpm.io/install.sh -o /tmp/install-pnpm.sh
+      (cd /tmp && env SHELL=bash sh /tmp/install-pnpm.sh)
+    prime:
+      - -*
+
+  nest-desktop:
+    after:
+      - node-runtime
+    plugin: dump
+    source: https://github.com/nest-desktop/nest-desktop
+    source-type: git
+    source-tag: v${SNAPCRAFT_PROJECT_VERSION}
+    override-build: |
+      export PNPM_HOME="${CRAFT_STAGE}/pnpm"
+      export PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH"
+
+      # Install dependencies for the complete workspace.
+      pnpm install --no-frozen-lockfile
+
+      # Build electron with nest-desktop content
+      pnpm run app:build
+
+      # Stage the built release. Directory is called 'linux-unpacked' for amd64,
+      # and 'linux-arm64-unpacked' for arm64.
+      mv out/linux-*unpacked "${CRAFT_PART_INSTALL}/nest-desktop"
+    build-snaps:
+      - node/24/stable
+    build-packages:
+      - unzip
     stage-packages:
       - libnspr4
       - libnss3
@@ -63,7 +96,8 @@ parts:
   nest-server:
     plugin: python
     python-packages:
-      - nest-server==3.0.0b9
+      - nest-server
+      - nest-simulator
     source: .
     build-packages:
       - build-essential
